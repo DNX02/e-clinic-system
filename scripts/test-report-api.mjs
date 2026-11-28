@@ -89,6 +89,13 @@ try {
   assert.deepEqual(ops.problems.rejections.map(({ route, message }) => [route, message]), [["/api/nurse-surveys", "Вес: недопустимое значение"]], "why a survey was refused");
   assert.doesNotMatch(JSON.stringify(ops.problems.rejections), /Отказов|70\.\.5/, "never the typed values");
   assert.doesNotMatch(opsRaw, /Конфиденциалов|Секрет|1961-07-07|99290055|Тайная|Doctor9999|wrong-key/, "no patient data or keys");
+  // Signs of made-up data per nurse: same token, staff names and counts only.
+  assert.equal((await fetch(`${open.base}/api/reports/nurse-quality`)).status, 401);
+  const quality = await fetch(`${open.base}/api/reports/nurse-quality?last=2000`, { headers: { Authorization: `Bearer ${TOKEN}` } });
+  assert.equal(quality.status, 200);
+  const qualityRaw = await quality.text();
+  assert.equal(JSON.parse(qualityRaw).nurses[0].name, "Раҳимова Мехри");
+  assert.doesNotMatch(qualityRaw, /Конфиденциалов|Секрет|1961-07-07|99290055|Тайная/, "no patient data");
   console.log("Report API test passed.");
 } finally {
   open.server.kill();

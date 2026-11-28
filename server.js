@@ -20,6 +20,7 @@ import { buildDetectionReport } from "./detection-report.js";
 import { detectionReportPdf } from "./detection-report-pdf.js";
 import { buildAggregateReport } from "./aggregate-report.js";
 import { nurseHistory, searchNurses } from "./nurse-search.js";
+import { buildNurseQuality } from "./nurse-quality.js";
 
 // The request being handled, so the activity log can note who did it (IP, device) without
 // passing req through every function that writes to the log.
@@ -1906,7 +1907,7 @@ async function handleApi(req, res, url) {
   // Aggregate numbers only (no patient names, phones, dates of birth) for the owner's reporting assistant.
   // Closed unless REPORT_API_TOKEN (32+ characters) is set in /etc/e-clinic.env; send it as
   // "Authorization: Bearer <token>". Removing the variable and restarting the service closes it again.
-  if (req.method === "GET" && (url.pathname === "/api/reports/aggregate" || url.pathname === "/api/reports/ops")) {
+  if (req.method === "GET" && ["/api/reports/aggregate", "/api/reports/ops", "/api/reports/nurse-quality"].includes(url.pathname)) {
     const rate = consumeRateLimit(`report_api:${clientIp(req)}`, 30, 60 * 1000);
     if (!rate.allowed) return send(res, 429, { error: "Слишком много запросов" }, { "Retry-After": String(rate.retryAfter) });
     const expected = String(process.env.REPORT_API_TOKEN || "");
@@ -1916,6 +1917,11 @@ async function handleApi(req, res, url) {
     if (expected.length < 32 || !given || !crypto.timingSafeEqual(digest(expected), digest(given))) {
       securityEvent("report_token_rejected", req);
       return send(res, 401, { error: "Нужен ключ доступа к отчётам" });
+    }
+    if (url.pathname === "/api/reports/nurse-quality") {
+      // Signs of made-up data per nurse (counts and shares only, no patient data).
+      const qualityDb = await readDb();
+      return send(res, 200, buildNurseQuality(qualityDb, { last: url.searchParams.get("last"), isExcludedClinic, clinicKey }), { "X-Robots-Tag": "noindex, nofollow" });
     }
     if (url.pathname === "/api/reports/ops") {
       // Server health for the owner's assistant: version, load, errors of the last 24 h, backups. No patient data.
