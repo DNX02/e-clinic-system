@@ -28,7 +28,7 @@ function canonical(value) {
 }
 const digest = value => createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
 
-export async function verifyBackupRestore(snapshot, { pool, directory, collections }) {
+export async function verifyBackupRestore(snapshot, { pool, directory, collections, timeoutMs = 0 }) {
   const counts = {};
   for (const name of collections) {
     if (!Array.isArray(snapshot[name])) throw new Error(`В копии отсутствует коллекция ${name}`);
@@ -42,11 +42,15 @@ export async function verifyBackupRestore(snapshot, { pool, directory, collectio
     const schema = `restore_check_${randomUUID().replaceAll('-', '')}`;
     try {
       await client.query('BEGIN');
+      // The whole database goes through here once a night: it needs more than the 8 s meant for user requests
+      // (29.11.2026: five "Query read timeout" in a row before it passed).
+      if (timeoutMs) await client.query(`SET LOCAL statement_timeout = ${Math.round(timeoutMs)}`);
+      const query = (text, values) => client.query(timeoutMs ? { text, values, query_timeout: timeoutMs } : { text, values });
       await client.query(`CREATE SCHEMA "${schema}"`);
       await client.query(`CREATE TABLE "${schema}".records (collection text, id text, data jsonb, PRIMARY KEY(collection, id))`);
       for (const name of collections) {
-        await client.query(`INSERT INTO "${schema}".records SELECT $1, item->>'id', item FROM jsonb_array_elements($2::jsonb) item`, [name, JSON.stringify(snapshot[name])]);
-        const restored = await client.query(`SELECT data FROM "${schema}".records WHERE collection=$1 ORDER BY id`, [name]);
+        await query(`INSERT INTO "${schema}".records SELECT $1, item->>'id', item FROM jsonb_array_elements($2::jsonb) item`, [name, JSON.stringify(snapshot[name])]);
+        const restored = await query(`SELECT data FROM "${schema}".records WHERE collection=$1 ORDER BY id`, [name]);
         const sorted = [...snapshot[name]].sort((a, b) => String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
         if (digest(restored.rows.map(row => row.data)) !== digest(sorted)) throw new Error(`Не совпали восстановленные данные: ${name}`);
       }

@@ -4157,7 +4157,7 @@ async function createSecureBackup(db, reason = "manual") {
   const verification = JSON.parse(await readFile(path, "utf8"));
   if (!Array.isArray(verification.nurseSurveys) || !Array.isArray(verification.doctorVisits)) throw new Error("Проверка резервной копии не пройдена");
   const checksum = crypto.createHash("sha256").update(serialized).digest("hex");
-  const restoreCheck = await verifyBackupRestore(verification, { pool: DATABASE_URL ? await pgPool() : null, directory: backupDir, collections: Object.keys(normalizedCollectionTables) });
+  const restoreCheck = await verifyBackupRestore(verification, { pool: DATABASE_URL ? await pgPool() : null, directory: backupDir, collections: Object.keys(normalizedCollectionTables), timeoutMs: STATE_SNAPSHOT_TIMEOUT_MS });
   const files = (await readdir(backupDir)).filter((item) => /^e-clinic-.*\.json$/.test(item)).sort().reverse();
   for (const old of files.slice(14)) await unlink(join(backupDir, old)).catch(() => {});
   db.settings ||= {};
@@ -4192,8 +4192,10 @@ async function sendDueTelegramReminders(db) {
   if (!TELEGRAM_BOT_TOKEN) return 0;
   const now = Date.now();
   let sentCount = 0;
+  let changed = false;
   for (const reminder of db.reminderQueue || []) {
     if (reminder.status !== "queued" || reminder.channel !== "telegram" || !reminder.scheduledAt || new Date(reminder.scheduledAt).getTime() > now) continue;
+    changed = true;
     const survey = (db.nurseSurveys || []).find((item) => item.id === reminder.surveyId);
     const chatId = String(survey?.patient?.telegramChatId || "").trim();
     if (!survey?.patient?.reminderConsent || !chatId) { reminder.status = "blocked"; reminder.reason = "Нет согласия или Telegram Chat ID"; continue; }
@@ -4203,7 +4205,9 @@ async function sendDueTelegramReminders(db) {
       reminder.status = "sent"; reminder.sentAt = new Date().toISOString(); reminder.reason = "Отправлено"; sentCount += 1;
     } catch (error) { reminder.status = "error"; reminder.reason = String(error.message || error).slice(0, 300); }
   }
-  if (sentCount || (db.reminderQueue || []).some((item) => item.status === "error")) await writeDb(db);
+  // Save only when this run changed a reminder. It used to save the whole database every minute as long as any
+  // old reminder had failed once — about a second of a busy server each minute, day and night (29.11.2026).
+  if (changed) await writeDb(db);
   return sentCount;
 }
 
