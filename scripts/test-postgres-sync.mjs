@@ -41,8 +41,8 @@ const startServer = async (extraEnv = {}) => {
   throw new Error(`server did not start: ${serverOutput}`);
 };
 const stopServer = () => new Promise((resolve) => {
-  if (!server || server.exitCode !== null) return resolve();
-  server.once("exit", resolve);
+  if (!server || server.exitCode !== null) return resolve(server?.exitCode ?? 0);
+  server.once("exit", (code) => resolve(code));
   server.kill("SIGTERM");
 });
 
@@ -99,19 +99,21 @@ try {
   const lostAfterRestart = await post("/api/nurse-surveys", { ...patient("Потерянный"), phone: "+992900003344", clientSurveyId: lostId });
   assert.equal(lostAfterRestart.body.alreadySaved, true);
 
-  // 5. Graceful shutdown writes the legacy snapshot.
-  await stopServer();
-  const snapshot = await pool.query("select data from app_state where id = 'main'");
-  assert.equal(snapshot.rowCount, 1);
-  assert.equal(snapshot.rows[0].data.nurseSurveys.length, 2);
+  // 5. Graceful shutdown is quick and clean (exit code 0: a deploy must not raise a "service failed" alert)
+  //    and every saved survey is in the tables; it no longer writes the whole legacy snapshot (30.11.2026).
+  const stoppedAt = Date.now();
+  assert.equal(await stopServer(), 0, "clean exit");
+  assert.ok(Date.now() - stoppedAt < 5000, "shutdown does not wait for a full snapshot");
+  assert.equal((await pool.query("select count(*)::int as n from app_nurse_surveys")).rows[0].n, 2);
 
   // 6. A save does not wait for the snapshot: it is written in the background afterwards.
   await startServer({ STATE_SNAPSHOT_INTERVAL_MS: "1500" });
+  const snapshotSize = async () => (await pool.query("select data from app_state where id = 'main'")).rows[0]?.data?.nurseSurveys?.length ?? 0;
+  const before = await snapshotSize();
   const third = await post("/api/nurse-surveys", { ...patient("Третий"), phone: "+992900005566" });
   assert.equal(third.status, 201);
-  const snapshotSize = async () => (await pool.query("select data from app_state where id = 'main'")).rows[0].data.nurseSurveys.length;
-  assert.equal(await snapshotSize(), 2, "the save itself must not rewrite the whole snapshot");
-  let size = 2;
+  assert.equal(await snapshotSize(), before, "the save itself must not rewrite the whole snapshot");
+  let size = before;
   for (let i = 0; i < 40 && size !== 3; i += 1) {
     await new Promise((r) => setTimeout(r, 250));
     size = await snapshotSize();

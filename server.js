@@ -4479,10 +4479,13 @@ async function gracefulShutdown(signal) {
   isShuttingDown = true;
   console.log(`Received ${signal}. Starting graceful shutdown...`);
 
+  // Every save is already in the database tables when it is answered; only a save still running is waited for.
+  // The full app_state snapshot is NOT written here: at 40 000+ surveys it outlasted the 10 s below, the process
+  // exited with code 1 and every deploy raised a false "сбой службы" alert (30.11.2026).
   server.close(async () => {
     console.log("HTTP server closed.");
     try {
-      await flushStateSnapshot().catch((err) => console.error("State snapshot failed:", err));
+      await dbWritePromise.catch(() => {});
       if (pgPoolPromise) {
         const pool = await pgPoolPromise;
         await pool.end();
@@ -4494,6 +4497,7 @@ async function gracefulShutdown(signal) {
     process.exit(0);
   });
 
+  server.closeIdleConnections?.();
   setTimeout(() => {
     console.error("Shutdown timed out. Forcing exit.");
     process.exit(1);
