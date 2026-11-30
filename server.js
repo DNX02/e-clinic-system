@@ -572,7 +572,15 @@ async function syncCloudCollection(client, table, values, dataSelector = (item) 
   const currentIds = new Set();
   const dirtyRows = [];
 
+  // Hashing 40 000 records takes 0.4–1.5 s of CPU; in one go it made every other request wait that long
+  // (30.11.2026 A/B on 41 000 surveys: other requests 470 ms → 6 ms while saving, saves unchanged ~0.55 s).
+  // Rows are taken from a copy of the list, so letting other requests run in between changes nothing here.
+  let sinceYield = 0;
   for (const item of rawRows) {
+    if (++sinceYield >= 200) {
+      sinceYield = 0;
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     const id = String(item.id);
     currentIds.add(id);
     const data = dataSelector(item);

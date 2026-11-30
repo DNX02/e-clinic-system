@@ -20,7 +20,7 @@ const dataDir = await mkdtemp(join(tmpdir(), "eclinic-pgdrop-"));
 let exited = null;
 const server = spawn(process.execPath, ["server.js"], {
   cwd: process.cwd(),
-  env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", DATA_DIR: dataDir, DATABASE_URL: url, INITIAL_ADMIN_PASSWORD: "TestAdmin1234", REPORT_API_TOKEN: token },
+  env: { ...process.env, PORT: String(port), HOST: "127.0.0.1", DATA_DIR: dataDir, DATABASE_URL: url, PGSSLMODE: process.env.PGSSLMODE || "disable", INITIAL_ADMIN_PASSWORD: "TestAdmin1234", REPORT_API_TOKEN: token },
   stdio: ["ignore", "ignore", "pipe"]
 });
 server.on("exit", (code) => { exited = code; });
