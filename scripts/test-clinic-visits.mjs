@@ -90,6 +90,16 @@ try {
   const commaVisit = (await comma.json()).visit;
   assert.equal(commaVisit.glucose, 15.9);
   assert.equal(commaVisit.weight, 80.5);
+  // Admin tabs stay light: the "Пациенты" rows carry the nurse's name; "Контроль диабета" searches on the server.
+  const surveysTab = await (await fetch(`${base}/api/admin/dashboard?tab=surveys`, { headers: { Cookie: admin } })).json();
+  assert.equal(surveysTab.surveys.find((row) => row.patient.lastName === "Направленов").nurse.fullName, "Сестрина Мария");
+  const care = async (query) => (await (await fetch(`${base}/api/admin/dashboard?tab=center${query}`, { headers: { Cookie: admin } })).json()).careControl;
+  const all = await care("");
+  assert.ok(all.registryTotal >= 1 && all.registry.length <= 300 && typeof all.waitingTotal === "number");
+  const careFound = await care(`&careSearch=${encodeURIComponent("направленов")}`);
+  assert.equal(careFound.registryTotal, 1);
+  assert.equal(careFound.registry[0].patientName.startsWith("Направленов"), true);
+  assert.equal((await care(`&careSearch=${encodeURIComponent("никоготакого")}`)).registryTotal, 0);
   console.log("Clinic visits test passed.");
 } finally {
   server.kill();

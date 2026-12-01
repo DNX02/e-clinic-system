@@ -2087,8 +2087,19 @@ async function handleApi(req, res, url) {
       clinicScope: adminClinicScope(session, db)
     };
     if (tab === "control" || tab === "center") {
-      dashboard.careControl = buildCareControl(viewDb);
-      if (!canManageAdmins(session, db)) dashboard.careControl.dailyReports.chatId = "";
+      const control = buildCareControl(viewDb);
+      if (!canManageAdmins(session, db)) control.dailyReports.chatId = "";
+      // The screen shows 300 rows; sending all 40 000+ made a 28 MB answer that froze the server and the phone
+      // (1.12.2026). Search runs here, over everything, and the 300 longest-waiting patients are listed.
+      const careQuery = String(url.searchParams.get("careSearch") || "").trim().toLocaleLowerCase("ru-RU").slice(0, 100);
+      const registry = careQuery
+        ? control.registry.filter((row) => [row.patientName, row.clinic, row.nurseName, row.doctorName, row.stage].some((value) => String(value || "").toLocaleLowerCase("ru-RU").includes(careQuery)))
+        : control.registry;
+      control.registryTotal = registry.length;
+      control.registry = registry.slice(0, 300);
+      control.waitingTotal = control.waitingPatients.length;
+      control.waitingPatients = control.waitingPatients.slice(0, 300);
+      dashboard.careControl = control;
     }
     if (tab === "doctors") dashboard.doctors = viewDb.doctors.map(publicDoctor);
     if (tab === "training") {
@@ -2127,13 +2138,14 @@ async function handleApi(req, res, url) {
             survey.nurse?.fullName
           ].some((val) => String(val || "").toLocaleLowerCase("ru-RU").includes(searchQuery));
         })
-        .sort((a, b) => {
-          const clinicA = a.patient?.clinic || a.clinic || "";
-          const clinicB = b.patient?.clinic || b.clinic || "";
-          const clinicCompare = clinicKey(clinicA).localeCompare(clinicKey(clinicB), "ru", { numeric: true });
-          if (clinicCompare) return clinicCompare;
-          return new Date(b.createdAt) - new Date(a.createdAt);
-        });
+        // Keys computed once per survey: comparing with localeCompare and new Date() inside the sort took
+        // ~3.5 s for 40 000 surveys on every page of this tab (1.12.2026).
+        .map((survey) => {
+          const key = clinicKey(survey.patient?.clinic || survey.clinic || "");
+          return { survey, clinicNumber: /^\d+$/.test(key) ? Number(key) : Number.MAX_SAFE_INTEGER, clinicText: key, time: Date.parse(survey.createdAt) || 0 };
+        })
+        .sort((a, b) => a.clinicNumber - b.clinicNumber || (a.clinicText < b.clinicText ? -1 : a.clinicText > b.clinicText ? 1 : 0) || b.time - a.time)
+        .map((item) => item.survey);
 
       const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
       const page = Math.min(requestedPage, pageCount);
@@ -2149,7 +2161,8 @@ async function handleApi(req, res, url) {
         needsDoctor: Boolean(survey.needsDoctor),
         referralReasons: survey.referralReasons || [],
         createdAt: survey.createdAt,
-        archivedAt: survey.archivedAt || null
+        archivedAt: survey.archivedAt || null,
+        nurse: { fullName: survey.nurse?.fullName || "" }
       }));
       dashboard.surveyClinics = clinics;
       dashboard.surveysTotal = filtered.length;
@@ -2643,7 +2656,7 @@ function getWeeklyDocxCache(key) {
   return null;
 }
 function setWeeklyDocxCache(key, buffer) {
-  weeklyDocxCache.set(key, { buffer, expiresAt: Date.now() + 60000 });
+  weeklyDocxCache.set(key, { buffer, expiresAt: Date.now() + MONITOR_CACHE_MS });
 }
 
   if (req.method === "GET" && url.pathname === "/api/monitor/weekly-report.docx") {
@@ -3845,9 +3858,10 @@ function groupMonitor(items, keyFn, seed = {}) {
   return map;
 }
 
-// The monitor is public and every open screen polls it: compute each filter combination at most
-// once per MONITOR_CACHE_MS (data on the screen is at most that old; it refreshes every 15 s anyway).
-const MONITOR_CACHE_MS = Number(process.env.MONITOR_CACHE_MS ?? 10000);
+// The monitor is public and every open screen polls it: compute each filter combination at most once per
+// MONITOR_CACHE_MS. 30 minutes (owner, 1.12.2026): each computation over 50 000 surveys froze the server for
+// ~1.5 s, and the screen refreshes every 30 minutes too.
+const MONITOR_CACHE_MS = Number(process.env.MONITOR_CACHE_MS ?? 30 * 60 * 1000);
 const monitorCache = new Map();
 function cachedOperationsMonitor(db, filters) {
   const key = JSON.stringify(["clinic", "nurse", "doctor", "date"].map((name) => String(filters[name] || "").slice(0, 100)));

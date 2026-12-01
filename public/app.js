@@ -1209,7 +1209,7 @@ document.addEventListener("click", async (event) => {
   }
   if (action === "clear-care-search") {
     state.careSearch = "";
-    renderAdmin();
+    await loadAdmin();
   }
   if (action === "import-patients") {
     const file = document.querySelector("#patientImportFile")?.files?.[0];
@@ -1889,7 +1889,7 @@ async function loadMonitorDashboard(resetTimer = true) {
   renderMonitorDashboard();
   if (resetTimer) {
     clearInterval(monitorRefreshTimer);
-    monitorRefreshTimer = setInterval(() => loadMonitorDashboard(false).catch(() => {}), 60000);
+    monitorRefreshTimer = setInterval(() => loadMonitorDashboard(false).catch(() => {}), 30 * 60 * 1000);
   }
 }
 
@@ -2191,7 +2191,7 @@ function renderMonitorDashboard() {
         <div class="monitor-live-card">
           <span>Обновлено</span>
           <strong>${new Date(data.generatedAt).toLocaleTimeString("ru-RU")}</strong>
-          <small>Автообновление каждую минуту</small>
+          <small>Автообновление каждые 30 минут</small>
           <button type="button" class="secondary" data-action="logout">Выйти</button>
         </div>
       </section>
@@ -2287,6 +2287,7 @@ async function loadAdmin() {
       if (state.nurseReportFrom) params.set("from", state.nurseReportFrom);
       if (state.nurseReportTo) params.set("to", state.nurseReportTo);
     }
+    if (state.tab === "center" && state.careSearch) params.set("careSearch", state.careSearch);
     if (state.tab === "surveys") {
       params.set("page", String(state.surveyPage || 1));
       params.set("clinic", state.surveyClinicFilter || "all");
@@ -3411,7 +3412,8 @@ function renderCareControlAdmin() {
   const reports = control.dailyReports || {};
   const backup = control.backupStatus;
   return html`
-    ${waitingPanel(control.waitingPatients || [], state.admin.canEdit || state.me?.role === 'head_nurse')}
+    ${waitingPanel(control.waitingPatients || [], state.admin.canEdit || state.me?.role === 'head_nurse')
+      .replace("</p>", `</p>${control.waitingTotal > (control.waitingPatients || []).length ? `<p class="muted">Всего ждут: ${money(control.waitingTotal)}. Показаны ${(control.waitingPatients || []).length}, кто ждёт дольше всех. Найти конкретного пациента — во вкладке «Пациенты».</p>` : ""}`)}
     <section class="panel care-control-hero">
       <div class="section-title"><div><h2>Контроль диабета</h2><p class="muted">Единый регистр, движение пациентов, качество данных и работа медсестёр. Подсказки не заменяют решение врача.</p></div><a class="button-link" href="/api/admin/care-control.xls">Скачать Excel</a></div>
       <div class="grid three care-metrics">
@@ -3420,7 +3422,7 @@ function renderCareControlAdmin() {
       </div>
     </section>
     <section class="panel">
-      <div class="section-title"><div><h2>Регистр и этапы пациента</h2><p class="muted">Нажмите на имя, чтобы открыть полную анкету.</p></div></div>
+      <div class="section-title"><div><h2>Регистр и этапы пациента</h2><p class="muted">Нажмите на имя, чтобы открыть полную анкету.${control.registryTotal > (control.registry || []).length ? ` Показаны ${(control.registry || []).length} из ${money(control.registryTotal)} — уточните поиск или скачайте Excel.` : ""}</p></div></div>
       <form id="careSearchForm" class="audit-search-form"><label>Поиск</label><div class="actions"><input name="query" type="search" value="${escapeHtml(state.careSearch)}" placeholder="Пациент, поликлиника, медсестра или этап"/><button>Найти</button>${state.careSearch ? `<button type="button" class="secondary" data-action="clear-care-search">Сбросить</button>` : ""}</div></form>
       <div class="table-wrap"><table><thead><tr><th>Пациент</th><th>Поликлиника</th><th>Медсестра</th><th>Врач</th><th>Этап</th><th>FINDRISC</th><th>Сахар</th><th>АД</th><th>Чек-лист диабета</th><th>Качество</th></tr></thead><tbody>${rows || `<tr><td colspan="10">Записи не найдены</td></tr>`}</tbody></table></div>
       ${renderAuditSurveyModal()}
@@ -3670,10 +3672,10 @@ function bindAdminForms() {
     state.surveyPage = 1;
     await loadAdmin();
   });
-  document.querySelector("#careSearchForm")?.addEventListener("submit", (event) => {
+  document.querySelector("#careSearchForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
     state.careSearch = String(new FormData(event.currentTarget).get("query") || "").trim();
-    renderAdmin();
+    await loadAdmin();
   });
   document.querySelector("#dailyReportForm")?.addEventListener("submit", async (event) => {
     event.preventDefault();
