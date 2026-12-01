@@ -421,6 +421,13 @@ const TAJIK_TEXT = {
   "Допустимо от": "Иҷозат аст аз",
   "до": "то",
   "Верхнее давление должно быть больше нижнего": "Фишори боло бояд аз фишори поён зиёд бошад",
+  "Напишите фамилию и имя медсестры, например: Каримова Нигина": "Насаб ва номи ҳамшираро нависед, масалан: Каримова Нигина",
+  "Неверная дата рождения": "Санаи таваллуд нодуруст аст",
+  "Дата рождения не может быть в будущем": "Санаи таваллуд наметавонад дар оянда бошад",
+  "Проверьте год рождения": "Соли таваллудро санҷед",
+  "В телефоне только цифры, например +992 90 123 45 67": "Дар телефон танҳо рақамҳо, масалан +992 90 123 45 67",
+  "В телефоне должно быть от 7 до 15 цифр": "Дар телефон бояд аз 7 то 15 рақам бошад",
+  "Рост пишите в сантиметрах, например 165": "Қадро бо сантиметр нависед, масалан 165",
   "Заполните это поле и снова нажмите «Отправить анкету».": "Ин майдонро пур кунед ва боз «Фиристодани анкета»-ро пахш кунед.",
   "Да": "Ҳа",
   "Нет": "Не",
@@ -5534,7 +5541,7 @@ async function renderNurseTest(participantId, type) {
 // "15.9"/"15,9" and the whole survey was rejected with a message at the bottom of the page).
 // Ranges are the server's (validateSurveyInput / validateVisitInput / validateBloodPressure).
 const NUMBER_FIELDS = {
-  weight: { min: 1, max: 500 }, height: { min: 1, max: 250 }, rabitoWaist: { min: 1, max: 300 }, waist: { min: 1, max: 300 },
+  weight: { min: 1, max: 500 }, height: { min: 100, max: 250, hint: "Рост пишите в сантиметрах, например 165" }, rabitoWaist: { min: 1, max: 300 }, waist: { min: 1, max: 300 },
   arm: { min: 1, max: 200 }, calf: { min: 1, max: 200 }, systolic: { min: 70, max: 260, integer: true },
   diastolic: { min: 40, max: 160, integer: true }, glucoseLevel: { min: 1.5, max: 35 }, glucose: { min: 1.5, max: 35 },
   followUpDays: { min: 0, max: 3650, integer: true }
@@ -5580,7 +5587,27 @@ function numberFieldProblem(field, t) {
   const number = parseDecimal(field.value);
   if (number === null) return "";
   if (Number.isNaN(number) || (rule.integer && !Number.isInteger(number))) return t("Введите число, например 5,6");
-  if (number < rule.min || number > rule.max) return `${t("Допустимо от")} ${String(rule.min).replace(".", ",")} ${t("до")} ${rule.max}`;
+  if (number < rule.min || number > rule.max) return rule.hint && number < rule.min ? t(rule.hint) : `${t("Допустимо от")} ${String(rule.min).replace(".", ",")} ${t("до")} ${rule.max}`;
+  return "";
+}
+
+// Text fields the server refuses (validateNurseSurveyInput / validateSurveyInput): caught before sending
+// (1.12.2026: 177 surveys a day refused for a one-word nurse name, 57 for the birth date).
+function textFieldProblem(field, t) {
+  const value = String(field.value || "").trim();
+  if (!value || field.readOnly || field.disabled) return "";
+  if (field.name === "nurseName" && value.split(/\s+/).filter(Boolean).length < 2) return t("Напишите фамилию и имя медсестры, например: Каримова Нигина");
+  if (field.name === "birthDate") {
+    const today = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(`${value}T00:00:00Z`))) return t("Неверная дата рождения");
+    if (value > today) return t("Дата рождения не может быть в будущем");
+    if (value < "1900-01-01" || Number(today.slice(0, 4)) - Number(value.slice(0, 4)) > 120) return t("Проверьте год рождения");
+  }
+  if (field.name === "phone") {
+    const digits = value.replace(/\D/g, "");
+    if (!/^[+\d][\d\s()+-]*$/.test(value)) return t("В телефоне только цифры, например +992 90 123 45 67");
+    if (digits.length < 7 || digits.length > 15) return t("В телефоне должно быть от 7 до 15 цифр");
+  }
   return "";
 }
 
@@ -5589,7 +5616,7 @@ function checkFormFields(form, t) {
   let first = null;
   for (const field of Array.from(form.elements)) {
     if (!field.name || field.type === "hidden" || field.type === "checkbox" || field.type === "radio") continue;
-    let problem = numberFieldProblem(field, t);
+    let problem = numberFieldProblem(field, t) || textFieldProblem(field, t);
     if (!problem && field.willValidate && field.required && !String(field.value || "").trim()) problem = t("Заполните это поле");
     setFieldError(field, problem);
     if (problem && !first) first = field;
@@ -5618,13 +5645,16 @@ function bindFieldChecks(form, t) {
   const recheck = (event) => {
     const field = event.target;
     if (!field?.name || !field.classList?.contains("field-invalid")) return;
-    const problem = numberFieldProblem(field, t) || (field.required && !String(field.value || "").trim() ? t("Заполните это поле") : "");
+    const problem = numberFieldProblem(field, t) || textFieldProblem(field, t) || (field.required && !String(field.value || "").trim() ? t("Заполните это поле") : "");
     setFieldError(field, problem);
   };
   form.addEventListener("input", recheck);
   form.addEventListener("change", recheck);
   form.addEventListener("focusout", (event) => {
-    if (NUMBER_FIELDS[event.target?.name]) setFieldError(event.target, numberFieldProblem(event.target, t));
+    const field = event.target;
+    if (NUMBER_FIELDS[field?.name] || ["nurseName", "birthDate", "phone"].includes(field?.name)) {
+      setFieldError(field, numberFieldProblem(field, t) || textFieldProblem(field, t));
+    }
   });
 }
 
