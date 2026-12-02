@@ -100,6 +100,16 @@ try {
   assert.equal(careFound.registryTotal, 1);
   assert.equal(careFound.registry[0].patientName.startsWith("Направленов"), true);
   assert.equal((await care(`&careSearch=${encodeURIComponent("никоготакого")}`)).registryTotal, 0);
+  // A head nurse archives and restores a patient of her own clinic; another clinic's head nurse cannot.
+  const headCookie = async (login) => cookieOf(await post("/api/login/admin", { username: login, password: "HeadNurse12345" }));
+  const archive = async (cookie, archived) => post(`/api/admin/patients/${encodeURIComponent(surveyId)}/archive`, { archived }, cookie);
+  assert.equal((await archive(await headCookie("head9"), true)).status, 404, "another clinic's head nurse");
+  const head11 = await headCookie("head11");
+  const archived = await archive(head11, true);
+  assert.equal(archived.status, 200);
+  assert.ok((await archived.json()).survey.archivedAt);
+  assert.equal((await (await fetch(`${base}/api/admin/dashboard?tab=center`, { headers: { Cookie: head11 } })).json()).careControl.registryTotal, 0, "archived patients leave the registry");
+  assert.equal((await archive(head11, false)).status, 200, "and can be restored");
   console.log("Clinic visits test passed.");
 } finally {
   server.kill();

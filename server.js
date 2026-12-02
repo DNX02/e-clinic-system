@@ -2501,14 +2501,18 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === "POST" && url.pathname.endsWith("/archive") && url.pathname.startsWith("/api/admin/patients/")) {
-    if (!canMutateAdmin(session, db)) return send(res, 403, { error: "Недостаточно прав для изменения данных" });
+    if (!requireAdmin(session)) return send(res, 403, { error: "Нет доступа" });
     const id = decodeURIComponent(url.pathname.split("/").at(-2));
     const survey = db.nurseSurveys.find((item) => item.id === id);
-    if (!survey) return send(res, 404, { error: "Пациент не найден" });
+    // A head nurse archives (and restores) patients of her own clinic, like the owner (2.12.2026);
+    // another clinic's patient reads as not found.
+    const headNurse = adminRole(session, db) === "head_nurse";
+    if (!survey || (headNurse && !adminCanAccessClinic(session, db, survey.patient?.clinic || survey.clinic))) return send(res, 404, { error: "Пациент не найден" });
+    if (!headNurse && !canMutateAdmin(session, db)) return send(res, 403, { error: "Недостаточно прав для изменения данных" });
     const body = await parseBody(req);
     survey.archivedAt = body.archived ? new Date().toISOString() : null;
     const actor = db.admins.find((item) => item.id === session.userId);
-    appendActivity(db, { type: survey.archivedAt ? "patient_archived" : "patient_restored", actorRole: "admin", actorId: session.userId, actorName: actor?.name || "", clinic: survey.patient?.clinic || "", surveyId: survey.id, patientName: patientNameFromSurvey(survey), details: survey.archivedAt ? "Карточка пациента архивирована" : "Карточка пациента восстановлена" });
+    appendActivity(db, { type: survey.archivedAt ? "patient_archived" : "patient_restored", actorRole: headNurse ? "head_nurse" : "admin", actorId: session.userId, actorName: actor?.name || "", clinic: survey.patient?.clinic || "", surveyId: survey.id, patientName: patientNameFromSurvey(survey), details: survey.archivedAt ? "Карточка пациента архивирована" : "Карточка пациента восстановлена" });
     await writeDb(db);
     return send(res, 200, { survey });
   }
