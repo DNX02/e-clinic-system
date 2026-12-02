@@ -1341,6 +1341,10 @@ document.addEventListener("click", async (event) => {
       alert("Дата начала не может быть позже даты окончания.");
       return;
     }
+    if ((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 + 1 > 62) {
+      alert("Отчёт можно сформировать не больше чем за 62 дня. Выберите период короче.");
+      return;
+    }
     state.monitorReportFrom = from;
     state.monitorReportTo = to;
     const params = new URLSearchParams({ from, to });

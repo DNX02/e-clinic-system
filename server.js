@@ -2659,9 +2659,14 @@ function getWeeklyDocxCache(key) {
   if (item && item.expiresAt > Date.now()) return item.buffer;
   return null;
 }
+// Bounded: a new period used to add a copy that was never removed (2.12.2026, found by the daily check).
 function setWeeklyDocxCache(key, buffer) {
-  weeklyDocxCache.set(key, { buffer, expiresAt: Date.now() + MONITOR_CACHE_MS });
+  const now = Date.now();
+  for (const [cachedKey, item] of weeklyDocxCache) if (item.expiresAt <= now) weeklyDocxCache.delete(cachedKey);
+  while (weeklyDocxCache.size >= 20) weeklyDocxCache.delete(weeklyDocxCache.keys().next().value);
+  weeklyDocxCache.set(key, { buffer, expiresAt: now + MONITOR_CACHE_MS });
 }
+const WEEKLY_REPORT_MAX_DAYS = 62;
 
   if (req.method === "GET" && url.pathname === "/api/monitor/weekly-report.docx") {
     const rateCheck = consumeRateLimit(`weekly_docx:${clientIp(req)}`, 10, 60000);
@@ -2669,6 +2674,9 @@ function setWeeklyDocxCache(key, buffer) {
       return send(res, 429, { error: "Слишком много запросов на формирование отчёта. Подождите минуту." }, { "Retry-After": String(rateCheck.retryAfter) });
     }
     const period = monitorReportPeriod(Object.fromEntries(url.searchParams));
+    if ((Date.parse(`${period.to}T00:00:00Z`) - Date.parse(`${period.from}T00:00:00Z`)) / 86400000 + 1 > WEEKLY_REPORT_MAX_DAYS) {
+      return send(res, 400, { error: `Отчёт можно сформировать не больше чем за ${WEEKLY_REPORT_MAX_DAYS} дня. Выберите период короче.` });
+    }
     const cacheKey = `${period.from}_${period.to}`;
     let report = getWeeklyDocxCache(cacheKey);
     if (!report) {

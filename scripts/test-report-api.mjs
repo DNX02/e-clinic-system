@@ -96,6 +96,10 @@ try {
   const qualityRaw = await quality.text();
   assert.equal(JSON.parse(qualityRaw).nurses[0].name, "Раҳимова Мехри");
   assert.doesNotMatch(qualityRaw, /Конфиденциалов|Секрет|1961-07-07|99290055|Тайная/, "no patient data");
+  // The public weekly report: a period longer than 62 days is refused (it froze the server; 2.12.2026).
+  assert.equal((await fetch(`${open.base}/api/monitor/weekly-report.docx?from=2026-01-01&to=2026-12-01`)).status, 400);
+  const weekly = await fetch(`${open.base}/api/monitor/weekly-report.docx?from=2026-11-01&to=2026-11-07`);
+  assert.equal(weekly.status, 200);
   console.log("Report API test passed.");
 } finally {
   open.server.kill();
