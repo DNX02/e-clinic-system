@@ -48,11 +48,31 @@ export async function verifyBackupRestore(snapshot, { pool, directory, collectio
       const query = (text, values) => client.query(timeoutMs ? { text, values, query_timeout: timeoutMs } : { text, values });
       await client.query(`CREATE SCHEMA "${schema}"`);
       await client.query(`CREATE TABLE "${schema}".records (collection text, id text, data jsonb, PRIMARY KEY(collection, id))`);
+      // In batches of 1000 with running hashes: the whole database at once took ~1 GB of memory and froze the
+      // server for 10 s, and on 4.12.2026 the nightly backup ran out of memory and took the service down.
+      const byId = (a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
       for (const name of collections) {
-        await query(`INSERT INTO "${schema}".records SELECT $1, item->>'id', item FROM jsonb_array_elements($2::jsonb) item`, [name, JSON.stringify(snapshot[name])]);
-        const restored = await query(`SELECT data FROM "${schema}".records WHERE collection=$1 ORDER BY id`, [name]);
-        const sorted = [...snapshot[name]].sort((a, b) => String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
-        if (digest(restored.rows.map(row => row.data)) !== digest(sorted)) throw new Error(`Не совпали восстановленные данные: ${name}`);
+        const sorted = [...snapshot[name]].sort(byId);
+        const written = createHash('sha256');
+        for (let i = 0; i < sorted.length; i += 1000) {
+          const batch = sorted.slice(i, i + 1000);
+          const json = batch.map(item => JSON.stringify(canonical(item)));
+          for (const line of json) written.update(line).update('\n');
+          await query(`INSERT INTO "${schema}".records SELECT $1, item->>'id', item FROM jsonb_array_elements($2::jsonb) item`, [name, `[${json.join(',')}]`]);
+          await new Promise(resolve => setImmediate(resolve));
+        }
+        const restored = createHash('sha256');
+        let last = '';
+        let read = 0;
+        for (;;) {
+          const page = await query(`SELECT id, data FROM "${schema}".records WHERE collection=$1 AND id COLLATE "C" > $2 ORDER BY id COLLATE "C" LIMIT 1000`, [name, last]);
+          for (const row of page.rows) restored.update(JSON.stringify(canonical(row.data))).update('\n');
+          read += page.rows.length;
+          if (page.rows.length < 1000) break;
+          last = page.rows.at(-1).id;
+          await new Promise(resolve => setImmediate(resolve));
+        }
+        if (read !== sorted.length || restored.digest('hex') !== written.digest('hex')) throw new Error(`Не совпали восстановленные данные: ${name}`);
       }
       await client.query(`CREATE TABLE "${schema}".settings (data jsonb)`);
       await client.query(`INSERT INTO "${schema}".settings VALUES ($1::jsonb)`, [JSON.stringify(snapshot.settings || {})]);

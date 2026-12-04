@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { readFile, writeFile, mkdir, rename, readdir, unlink } from "node:fs/promises";
+import { readFile, writeFile, mkdir, rename, readdir, unlink, open as openFile } from "node:fs/promises";
 import { existsSync, createReadStream, readFileSync, writeFileSync } from "node:fs";
 import { stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from "node:path";
@@ -476,6 +476,15 @@ async function pgPool() {
       // An idle connection dropped by the database or the network emits "error" on the pool. Without a
       // listener Node treats it as unhandled and the whole service exits (crash 27.11.2026 06:17 UTC).
       // The pool already discards the broken client; the next query opens a fresh connection.
+      // A connection in use (a save in progress) can be dropped too: the query then fails on its own, but
+      // without a listener on the client the "error" event took the whole service down (3.12.2026 06:43 UTC,
+      // 57P01 "terminating connection due to administrator command").
+      pool.on("connect", (client) => {
+        client.on("error", (error) => {
+          console.error("PostgreSQL connection in use lost:", error.code || "", error.message || error);
+          recordProblem("database_connection_lost", { error });
+        });
+      });
       pool.on("error", (error) => {
         console.error("PostgreSQL idle connection lost:", error.code || "", error.message || error);
         recordProblem("database_connection_lost", { error });
@@ -4177,6 +4186,55 @@ function buildCareControlExcel(db) {
   return `<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Styles><Style ss:ID="Header"><Font ss:Bold="1"/><Interior ss:Color="#D9EDE8" ss:Pattern="Solid"/></Style></Styles>${sheets}</Workbook>`;
 }
 
+// The nightly backup used to build the whole database as one string and parse it back (several copies of
+// 40 000+ surveys in memory): on 4.12.2026 it ran out of memory and the service went down. Written and
+// hashed in ~1 MB pieces instead; the file is the same JSON as before.
+async function writeJsonFileInPieces(path, value) {
+  const hash = crypto.createHash("sha256");
+  const handle = await openFile(path, "w", 0o600);
+  let buffer = "";
+  const flush = async () => {
+    if (!buffer) return;
+    const chunk = Buffer.from(buffer, "utf8");
+    buffer = "";
+    hash.update(chunk);
+    await handle.write(chunk);
+  };
+  try {
+    buffer += "{";
+    let firstKey = true;
+    for (const [key, item] of Object.entries(value)) {
+      if (item === undefined || typeof item === "function") continue;
+      buffer += `${firstKey ? "" : ","}${JSON.stringify(key)}:`;
+      firstKey = false;
+      if (Array.isArray(item)) {
+        buffer += "[";
+        for (let i = 0; i < item.length; i += 1) {
+          buffer += `${i ? "," : ""}${JSON.stringify(item[i] === undefined ? null : item[i])}`;
+          if (buffer.length > 1 << 20) {
+            await flush();
+            await new Promise((resolve) => setImmediate(resolve));
+          }
+        }
+        buffer += "]";
+      } else {
+        buffer += JSON.stringify(item);
+      }
+    }
+    buffer += "}";
+    await flush();
+  } finally {
+    await handle.close();
+  }
+  return hash.digest("hex");
+}
+
+async function sha256OfFile(path) {
+  const hash = crypto.createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest("hex");
+}
+
 async function createSecureBackup(db, reason = "manual") {
   const backupDir = join(dataDir, "backups");
   await mkdir(backupDir, { recursive: true });
@@ -4184,14 +4242,14 @@ async function createSecureBackup(db, reason = "manual") {
   const filename = `e-clinic-${createdAt.replace(/[:.]/g, "-")}.json`;
   const path = join(backupDir, filename);
   const tempPath = `${path}.tmp`;
+  // Lists are copied (not the records) so they stay the same while the file is written piece by piece.
   const snapshot = { ...db, sessions: {} };
-  const serialized = JSON.stringify(snapshot);
-  await writeFile(tempPath, serialized, { encoding: "utf8", mode: 0o600 });
+  for (const key of Object.keys(normalizedCollectionTables)) if (Array.isArray(snapshot[key])) snapshot[key] = [...snapshot[key]];
+  if (!Array.isArray(snapshot.nurseSurveys) || !Array.isArray(snapshot.doctorVisits)) throw new Error("Проверка резервной копии не пройдена");
+  const checksum = await writeJsonFileInPieces(tempPath, snapshot);
   await rename(tempPath, path);
-  const verification = JSON.parse(await readFile(path, "utf8"));
-  if (!Array.isArray(verification.nurseSurveys) || !Array.isArray(verification.doctorVisits)) throw new Error("Проверка резервной копии не пройдена");
-  const checksum = crypto.createHash("sha256").update(serialized).digest("hex");
-  const restoreCheck = await verifyBackupRestore(verification, { pool: DATABASE_URL ? await pgPool() : null, directory: backupDir, collections: Object.keys(normalizedCollectionTables), timeoutMs: STATE_SNAPSHOT_TIMEOUT_MS });
+  if (await sha256OfFile(path) !== checksum) throw new Error("Проверка резервной копии не пройдена: файл записан с ошибкой");
+  const restoreCheck = await verifyBackupRestore(snapshot, { pool: DATABASE_URL ? await pgPool() : null, directory: backupDir, collections: Object.keys(normalizedCollectionTables), timeoutMs: STATE_SNAPSHOT_TIMEOUT_MS });
   const files = (await readdir(backupDir)).filter((item) => /^e-clinic-.*\.json$/.test(item)).sort().reverse();
   for (const old of files.slice(14)) await unlink(join(backupDir, old)).catch(() => {});
   db.settings ||= {};

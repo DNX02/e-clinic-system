@@ -41,6 +41,21 @@ try {
   assert.equal(health.database.ok, true, "the next request reconnects");
   const ops = await (await fetch(`${base}/api/reports/ops`, { headers: { Authorization: `Bearer ${token}` } })).json();
   assert.ok(ops.problems.byKind.database_connection_lost >= 1, "the drop is visible to the assistant");
+  // The nightly backup (written and verified in pieces since 4.12.2026) restores every collection exactly.
+  const login = await fetch(`${base}/api/login/admin`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "admin", password: "TestAdmin1234" }) });
+  const cookie = (login.headers.get("set-cookie") || "").split(";")[0];
+  for (let i = 0; i < 3; i += 1) {
+    await fetch(`${base}/api/nurse-surveys`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nurseName: "Сестрина Мария", lastName: `Копиев${"абв"[i]}`, firstName: "Тест",
+      birthDate: "1960-01-01", sex: "male", phone: `+99290077${7000 + i}`, address: "Душанбе", clinic: "Поликлиника №4", age: 66, height: 170, weight: 80, rabitoWaist: 95, activity: "no",
+      vegetables: "no", bpMeds: "no", highGlucose: "no", familyDiabetes: "none", smoker: "no", systolic: 130, diastolic: 85 }) });
+  }
+  const backup = await fetch(`${base}/api/admin/backup`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie, Origin: base }, body: "{}" });
+  assert.equal(backup.status, 201);
+  const status = (await backup.json()).status;
+  assert.equal(status.verified, true);
+  assert.equal(status.restoreCheck.mode, "postgres-isolated-schema");
+  assert.ok(status.restoreCheck.counts.nurseSurveys >= 3);
+  assert.match(status.checksum, /^[0-9a-f]{64}$/);
   console.log("PG connection drop test passed.");
 } finally {
   await admin.end().catch(() => {});
