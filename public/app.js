@@ -330,6 +330,8 @@ const TAJIK_TEXT = {
   "Мои осмотры: сегодня / всего": "Муоинаҳои ман: имрӯз / ҳамагӣ",
   "Не отправлено с телефона": "Аз телефон фиристода нашуд",
   "Новый осмотр": "Муоинаи нав",
+  "Пациент добавлен, первичный осмотр засчитан. Диагноз, лекарства и направления можно добавить в форме «Новый осмотр» ниже.": "Бемор илова шуд, муоинаи аввалия ҳисоб шуд. Ташхис, доруҳо ва равонасозиро дар шакли «Муоинаи нав» дар поён илова кардан мумкин аст.",
+  "Первичный осмотр (пациент добавлен врачом)": "Муоинаи аввалия (беморро духтур илова кардааст)",
   "Заполните и нажмите «Сохранить осмотр» внизу формы.": "Пур кунед ва тугмаи «Нигоҳ доштани муоина»-ро дар поёни шакл пахш кунед.",
   "Анкета медсестры полностью": "Саволномаи пурраи ҳамшираи тиббӣ",
   "Задачи и повторные визиты": "Вазифаҳо ва ташрифҳои такрорӣ",
@@ -5780,7 +5782,7 @@ function doctorVisitDetails(visit) {
   const drugs = [diabetesDrugs, hypertensionDrugs].filter(Boolean).join("; ") || "-";
   return html`
     <details class="answer-details visit-details"${visit.id === state.lastSavedDoctorVisitId ? " open" : ""}>
-      <summary>${new Date(visit.createdAt).toLocaleString("ru-RU")} - ${escapeHtml(t("Диагноз"))}: ${visit.diagnosis ? escapeHtml(t(visit.diagnosis)) : "-"}${visit.doctorName ? ` · ${escapeHtml(t("Врач"))}: ${escapeHtml(visit.doctorName)}` : ""}</summary>
+      <summary>${new Date(visit.createdAt).toLocaleString("ru-RU")} - ${visit.source === "doctor_added_patient" ? `${escapeHtml(t("Первичный осмотр (пациент добавлен врачом)"))} · ` : ""}${escapeHtml(t("Диагноз"))}: ${visit.diagnosis ? escapeHtml(t(visit.diagnosis)) : "-"}${visit.doctorName ? ` · ${escapeHtml(t("Врач"))}: ${escapeHtml(visit.doctorName)}` : ""}</summary>
       <div class="grid two">
         <div>
           <div class="muted">${escapeHtml(t("Индекс массы тела"))}: ${visit.bmi || "-"}</div>
@@ -6592,7 +6594,7 @@ function bindDoctorVisit() {
     data.laboratoryTests = collectDoctorLabs();
     try {
       const result = await api("/api/doctor/visits", { method: "POST", body: JSON.stringify(data) });
-      state.doctor.visits = [result.visit, ...(state.doctor.visits || [])];
+      state.doctor.visits = [result.visit, ...(state.doctor.visits || []).filter((item) => item.id !== result.replacedVisitId)];
       if (result.task) state.doctor.tasks = [...(state.doctor.tasks || []), result.task];
       form.reset();
       delete form.dataset.clientVisitId;
@@ -6687,12 +6689,13 @@ function bindDoctorPatientSurvey() {
     }
     const data = normalizeDecimalFields(Object.fromEntries(new FormData(form)));
     try {
-      const { survey } = await api("/api/doctor/surveys", { method: "POST", body: JSON.stringify(data) });
+      const { survey, visit: firstExam } = await api("/api/doctor/surveys", { method: "POST", body: JSON.stringify(data) });
+      if (firstExam) state.doctor.visits = [firstExam, ...(state.doctor.visits || [])];
       clearDraft(form);
       state.doctor.surveys = [survey, ...state.doctor.surveys.filter((item) => item.id !== survey.id)];
       state.selectedSurvey = survey;
       state.lastSavedDoctorVisitId = "";
-      state.doctorVisitNotice = "Пациент добавлен. Чтобы засчитать осмотр, заполните форму ниже и нажмите «Сохранить осмотр».";
+      state.doctorVisitNotice = "Пациент добавлен, первичный осмотр засчитан. Диагноз, лекарства и направления можно добавить в форме «Новый осмотр» ниже.";
       state.doctorMode = "visit";
       renderDoctor();
       setTimeout(() => document.querySelector("#doctorPrimaryPanel")?.scrollIntoView({ block: "start" }), 0);
@@ -6709,12 +6712,13 @@ function bindDoctorPatientSurvey() {
           document.querySelector("#forceSubmitDoctorSurveyBtn")?.addEventListener("click", async () => {
             try {
               const forcedData = { ...data, allowDuplicate: true };
-              const { survey: forcedSurvey } = await api("/api/doctor/surveys", { method: "POST", body: JSON.stringify(forcedData) });
+              const { survey: forcedSurvey, visit: forcedExam } = await api("/api/doctor/surveys", { method: "POST", body: JSON.stringify(forcedData) });
+              if (forcedExam) state.doctor.visits = [forcedExam, ...(state.doctor.visits || [])];
               clearDraft(form);
               state.doctor.surveys = [forcedSurvey, ...state.doctor.surveys.filter((item) => item.id !== forcedSurvey.id)];
               state.selectedSurvey = forcedSurvey;
               state.lastSavedDoctorVisitId = "";
-              state.doctorVisitNotice = "Пациент добавлен. Чтобы засчитать осмотр, заполните форму ниже и нажмите «Сохранить осмотр».";
+              state.doctorVisitNotice = "Пациент добавлен, первичный осмотр засчитан. Диагноз, лекарства и направления можно добавить в форме «Новый осмотр» ниже.";
               state.doctorMode = "visit";
               renderDoctor();
               setTimeout(() => document.querySelector("#doctorPrimaryPanel")?.scrollIntoView({ block: "start" }), 0);

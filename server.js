@@ -717,6 +717,13 @@ async function readDb() {
           changed = true;
         }
       }
+      // Patients added by doctors before 4.12.2026 get their first exam too (see firstExamFromDoctorSurvey).
+      const surveysWithVisit = new Set((db.doctorVisits || []).map((visit) => visit.surveyId));
+      for (const survey of db.nurseSurveys || []) {
+        if (!survey.createdByDoctorId || survey.archivedAt || surveysWithVisit.has(survey.id)) continue;
+        (db.doctorVisits ||= []).push(firstExamFromDoctorSurvey(survey, survey.createdByDoctorId));
+        changed = true;
+      }
       dbCache = db;
       if (changed) await writeDb(db);
       return dbCache;
@@ -3026,6 +3033,8 @@ const WEEKLY_REPORT_MAX_DAYS = 62;
     }
     survey.createdByDoctorId = doctor.id;
     db.nurseSurveys.push(survey);
+    const firstExam = firstExamFromDoctorSurvey(survey, doctor.id);
+    db.doctorVisits.push(firstExam);
     appendActivity(db, {
       type: "doctor_patient_created",
       actorRole: "doctor",
@@ -3034,10 +3043,10 @@ const WEEKLY_REPORT_MAX_DAYS = 62;
       clinic: doctor.clinic,
       surveyId: survey.id,
       patientName: patientNameFromSurvey(survey),
-      details: "Врач добавил пациента"
+      details: "Врач добавил пациента (засчитан первичный осмотр)"
     });
     await writeDb(db);
-    return send(res, 201, { survey });
+    return send(res, 201, { survey, visit: firstExam });
   }
 
   if (req.method === "POST" && url.pathname === "/api/doctor/survey-view") {
@@ -3103,6 +3112,11 @@ const WEEKLY_REPORT_MAX_DAYS = 62;
       createdAt: new Date().toISOString()
     };
     visit.qualityWarnings = qualityFlagsForVisit(visit);
+    const today = dushanbeDate(visit.createdAt);
+    const firstExamIndex = db.doctorVisits.findIndex((item) => item.source === "doctor_added_patient" && item.surveyId === visit.surveyId
+      && item.doctorId === visit.doctorId && dushanbeDate(item.createdAt) === today);
+    const replacedVisitId = firstExamIndex >= 0 ? db.doctorVisits[firstExamIndex].id : null;
+    if (firstExamIndex >= 0) db.doctorVisits.splice(firstExamIndex, 1);
     db.doctorVisits.push(visit);
     let followUpTask = null;
     if (visit.followUpDays > 0) {
@@ -3134,7 +3148,7 @@ const WEEKLY_REPORT_MAX_DAYS = 62;
       details: drugsCount ? `Осмотр сохранен, назначено препаратов: ${drugsCount}` : "Осмотр сохранен без препаратов"
     });
     await writeDb(db);
-    return send(res, 201, { visit, task: followUpTask });
+    return send(res, 201, { visit, task: followUpTask, ...(replacedVisitId ? { replacedVisitId } : {}) });
   }
 
   if (req.method === "POST" && url.pathname === "/api/doctor/tasks") {
@@ -4006,6 +4020,24 @@ function qualityFlagsForSurvey(survey) {
   if (m.systolic >= 180 || m.diastolic >= 120) flags.push("Очень высокое артериальное давление");
   if (!survey.nurse?.fullName && !survey.createdByDoctorId) flags.push("Не указана медсестра");
   return flags;
+}
+
+// A patient a doctor adds himself, with height, weight and blood pressure measured, was seen by that doctor:
+// it counts as his first exam (4.12.2026: doctors added 75–159 patients a day but filled the separate exam
+// form for 3–46, and saw zeros). A full exam saved the same day replaces this one, so it is not counted twice.
+function firstExamFromDoctorSurvey(survey, doctorId) {
+  const m = survey.measurements || {};
+  const visit = {
+    id: crypto.randomUUID(), surveyId: survey.id, doctorId, source: "doctor_added_patient",
+    weight: Number(m.weight || m.rabitoWeight || 0), height: Number(m.height || 0), bmi: Number(m.bmi || 0),
+    glucose: Number(m.glucoseLevel || 0), glucoseType: "fasting", diagnosis: "",
+    systolic: Number(m.systolic || 0), diastolic: Number(m.diastolic || 0), followUpDays: 0,
+    laboratoryTests: [], referrals: [], treatmentPlan: "", diabetesDrugs: [], hypertensionDrugs: [],
+    lifestyleRecommendations: { diabetesDiet: false, physicalActivity: false },
+    createdAt: survey.createdAt || new Date().toISOString()
+  };
+  visit.qualityWarnings = qualityFlagsForVisit(visit);
+  return visit;
 }
 
 function qualityFlagsForVisit(visit) {
