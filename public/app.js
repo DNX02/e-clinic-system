@@ -2122,7 +2122,7 @@ function monitorDoctorsPanel() {
       <td data-label="Врач"><strong>${escapeHtml(item.label)}</strong></td>
       <td data-label="Осмотров"><strong>${escapeHtml(item.visits)}</strong></td>
       <td data-label="С назначениями">${escapeHtml(item.visitsWithActions)}</td>
-      <td data-label="Открыл карт">${escapeHtml(item.views)}</td>
+      <td data-label="Открыл карточек пациентов">${escapeHtml(item.views)}</td>
       <td data-label="Препаратов">${escapeHtml(item.drugs)}</td>
       <td data-label="Последнее действие">${item.lastAction ? new Date(item.lastAction).toLocaleString("ru-RU") : "-"}</td>
     </tr>
@@ -2136,8 +2136,8 @@ function monitorDoctorsPanel() {
       </div>
       <div class="monitor-card wide">
         <h2>Таблица врачей</h2>
-        ${monitorTable(["Врач", "Осмотров", "С назначениями", "Открыл карт", "Препаратов", "Последнее действие"], rows, "nurse-report-table")}
-        ${monitorExplain("Здесь видно не только просмотры, но и реальную врачебную работу: осмотры, назначения препаратов и последние действия.")}
+        ${monitorTable(["Врач", "Осмотров", "С назначениями", "Открыл карточек пациентов", "Препаратов", "Последнее действие"], rows, "nurse-report-table")}
+        ${monitorExplain("«Открыл карточек пациентов» — сколько раз врач нажал «Открыть» на пациенте (считается с 04.12.2026). Если направленных медсёстрами много, а открытых карточек почти нет — врач их не смотрит.")}
       </div>
     </section>
   `;
