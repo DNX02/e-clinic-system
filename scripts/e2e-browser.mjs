@@ -498,6 +498,15 @@ try {
     const body = await pub.locator("body").innerText();
     assert.doesNotMatch(body, /Рахимов|Саидова|Офлайнов|Чужой/, "monitor must not leak patient surnames");
   });
+  await step("monitor link for one ГЦЗ (?gcz=2) opens on that clinic", async () => {
+    const asked = [];
+    const onRequest = (r) => { if (r.url().includes("/api/monitor/dashboard")) asked.push(decodeURIComponent(r.url())); };
+    pub.on("request", onRequest);
+    await pub.goto(`${base}/app-7-operations-monitor?gcz=2`, { waitUntil: "networkidle" });
+    pub.off("request", onRequest);
+    assert.equal(await pub.inputValue("#monitorClinic"), "Поликлиника №2");
+    assert.ok(asked.some((url) => /clinic=Поликлиника\+№2/.test(url)), asked.join(" "));
+  });
   await step("presentation slides navigate (CSP-safe script)", async () => {
     await pub.goto(`${base}/presentation.html`);
     assert.equal((await pub.locator("#currentSlideNum").innerText()).trim(), "1");

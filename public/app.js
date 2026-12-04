@@ -1025,7 +1025,12 @@ async function route() {
   if (appMode === "training" || path === TRAINING_APP_PATH) return loadTrainingPretest();
   if (appMode === "nurse-training" || path === NURSE_TRAINING_APP_PATH) return loadNurseTraining();
   if (appMode === "investor" || path === INVESTOR_APP_PATH) return state.me?.type === "admin" ? loadInvestorDashboard() : renderAdminLogin();
-  if (appMode === "monitor" || path === MONITOR_APP_PATH) return loadMonitorDashboard();
+  if (appMode === "monitor" || path === MONITOR_APP_PATH) {
+    // A link per ГЦЗ for its managers (4.12.2026): ?gcz=11 opens the screen on Поликлиника №11.
+    const gcz = new URLSearchParams(location.search).get("gcz") || new URLSearchParams(location.search).get("clinic");
+    if (gcz && /^\d{1,2}$/.test(gcz.trim())) state.monitorClinicFilter = `Поликлиника №${gcz.trim()}`;
+    return loadMonitorDashboard();
+  }
   if (appMode === "doctor" || path === DOCTOR_APP_PATH) return state.me?.type === "doctor" ? loadDoctor() : renderDoctorLogin();
   if (appMode === "admin" || path === ADMIN_APP_PATH) return state.me?.type === "admin" ? loadAdmin() : renderAdminLogin();
   renderHome();
