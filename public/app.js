@@ -2078,9 +2078,9 @@ function monitorEventList(events) {
   `;
 }
 
-function monitorTable(headers, rows) {
+function monitorTable(headers, rows, extraClass = "") {
   return html`
-    <div class="table-wrap monitor-table">
+    <div class="table-wrap monitor-table ${extraClass}">
       <table>
         <thead><tr>${headers.map((header) => `<th>${escapeHtml(header)}</th>`).join("")}</tr></thead>
         <tbody>${rows.join("") || `<tr><td colspan="${headers.length}">Нет данных</td></tr>`}</tbody>
@@ -2116,14 +2116,15 @@ function monitorNursesPanel() {
 }
 
 function monitorDoctorsPanel() {
-  const rows = (state.monitor.doctors || []).map((item) => html`
+  // Most exams first; on a phone each doctor is a card, so no column is cut off (4.12.2026).
+  const rows = [...(state.monitor.doctors || [])].sort((a, b) => Number(b.visits || 0) - Number(a.visits || 0) || Number(b.visitsWithActions || 0) - Number(a.visitsWithActions || 0)).map((item) => html`
     <tr>
-      <td>${escapeHtml(item.label)}</td>
-      <td>${escapeHtml(item.views)}</td>
-      <td>${escapeHtml(item.visits)}</td>
-      <td>${escapeHtml(item.visitsWithActions)}</td>
-      <td>${escapeHtml(item.drugs)}</td>
-      <td>${item.lastAction ? new Date(item.lastAction).toLocaleString("ru-RU") : "-"}</td>
+      <td data-label="Врач"><strong>${escapeHtml(item.label)}</strong></td>
+      <td data-label="Осмотров"><strong>${escapeHtml(item.visits)}</strong></td>
+      <td data-label="С назначениями">${escapeHtml(item.visitsWithActions)}</td>
+      <td data-label="Открыл карт">${escapeHtml(item.views)}</td>
+      <td data-label="Препаратов">${escapeHtml(item.drugs)}</td>
+      <td data-label="Последнее действие">${item.lastAction ? new Date(item.lastAction).toLocaleString("ru-RU") : "-"}</td>
     </tr>
   `);
   return html`
@@ -2135,7 +2136,7 @@ function monitorDoctorsPanel() {
       </div>
       <div class="monitor-card wide">
         <h2>Таблица врачей</h2>
-        ${monitorTable(["Врач", "Открыл карт", "Осмотров", "С действиями", "Препаратов", "Последнее действие"], rows)}
+        ${monitorTable(["Врач", "Осмотров", "С назначениями", "Открыл карт", "Препаратов", "Последнее действие"], rows, "nurse-report-table")}
         ${monitorExplain("Здесь видно не только просмотры, но и реальную врачебную работу: осмотры, назначения препаратов и последние действия.")}
       </div>
     </section>
