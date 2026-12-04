@@ -3911,9 +3911,9 @@ function groupMonitor(items, keyFn, seed = {}) {
 }
 
 // The monitor is public and every open screen polls it: compute each filter combination at most once per
-// MONITOR_CACHE_MS. 30 minutes (owner, 1.12.2026): each computation over 50 000 surveys froze the server for
-// ~1.5 s, and the screen refreshes every 30 minutes too.
-const MONITOR_CACHE_MS = Number(process.env.MONITOR_CACHE_MS ?? 30 * 60 * 1000);
+// MONITOR_CACHE_MS. 10 minutes (owner, 4.12.2026; was 30 from 1.12): each computation over 60 000+ surveys
+// takes ~1 s of a busy server, and the screen refreshes every 10 minutes too.
+const MONITOR_CACHE_MS = Number(process.env.MONITOR_CACHE_MS ?? 10 * 60 * 1000);
 const monitorCache = new Map();
 function cachedOperationsMonitor(db, filters) {
   const key = JSON.stringify(["clinic", "nurse", "doctor", "date"].map((name) => String(filters[name] || "").slice(0, 100)));

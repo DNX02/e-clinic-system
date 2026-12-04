@@ -1908,7 +1908,7 @@ async function loadMonitorDashboard(resetTimer = true) {
   renderMonitorDashboard();
   if (resetTimer) {
     clearInterval(monitorRefreshTimer);
-    monitorRefreshTimer = setInterval(() => loadMonitorDashboard(false).catch(() => {}), 30 * 60 * 1000);
+    monitorRefreshTimer = setInterval(() => loadMonitorDashboard(false).catch(() => {}), 10 * 60 * 1000);
   }
 }
 
@@ -2211,7 +2211,7 @@ function renderMonitorDashboard() {
         <div class="monitor-live-card">
           <span>Обновлено</span>
           <strong>${new Date(data.generatedAt).toLocaleTimeString("ru-RU")}</strong>
-          <small>Автообновление каждые 30 минут</small>
+          <small>Автообновление каждые 10 минут</small>
           <button type="button" class="secondary" data-action="logout">Выйти</button>
         </div>
       </section>
