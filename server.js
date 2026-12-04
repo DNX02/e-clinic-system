@@ -3057,6 +3057,9 @@ const WEEKLY_REPORT_MAX_DAYS = 62;
     const survey = db.nurseSurveys.find((item) => item.id === body.surveyId);
     if (!survey) return send(res, 404, { error: "Пациент не найден" });
     if (!doctorCanAccessSurvey(doctor, survey)) return send(res, 403, { error: "Нет доступа к пациенту другой поликлиники" });
+    // Kept on the patient too: the activity log holds the last 5 000 events and, at ~5 000 surveys a day,
+    // lost the doctors' views within hours (monitor showed "Просмотры врачей: 0", 4.12.2026).
+    survey.doctorViews = [...(survey.doctorViews || []), { doctorId: doctor.id, doctorName: doctor.fullName, clinic: doctor.clinic, at: new Date().toISOString() }].slice(-20);
     appendActivity(db, {
       type: "doctor_survey_viewed",
       actorRole: "doctor",
@@ -3825,11 +3828,25 @@ function buildOperationsMonitorRows(db) {
   // Built once: scanning all activity events / all surveys per row made this O(n²) (~3 s per call
   // in production, and the public monitor screen polls it every 15 s).
   const viewersBySurvey = new Map();
+  const addViewer = (surveyId, who) => {
+    let viewers = viewersBySurvey.get(surveyId);
+    if (!viewers) viewersBySurvey.set(surveyId, viewers = new Set());
+    viewers.add(who);
+  };
+  // Views are kept on the patient (survey.doctorViews); the activity log only adds older ones it still holds.
+  const viewEvents = [];
+  for (const survey of db.nurseSurveys || []) {
+    for (const view of survey.doctorViews || []) {
+      addViewer(survey.id, view.doctorId || view.doctorName);
+      viewEvents.push({ id: `view-${survey.id}-${view.at}`, createdAt: view.at, type: "doctor_survey_viewed", clinic: view.clinic || survey.patient?.clinic || "Не указано",
+        actorRole: "doctor", actorName: view.doctorName || "", nurseName: "all", doctorName: view.doctorName || "all",
+        patientName: patientNameFromSurvey(survey) || "", details: "Врач открыл карту пациента" });
+    }
+  }
+  const surveysWithStoredViews = new Set((db.nurseSurveys || []).filter((survey) => survey.doctorViews?.length).map((survey) => survey.id));
   for (const event of db.activityEvents || []) {
     if (event.type !== "doctor_survey_viewed") continue;
-    let viewers = viewersBySurvey.get(event.surveyId);
-    if (!viewers) viewersBySurvey.set(event.surveyId, viewers = new Set());
-    viewers.add(event.actorId || event.actorName);
+    addViewer(event.surveyId, event.actorId || event.actorName);
   }
   const surveysById = new Map((db.nurseSurveys || []).map((survey) => [survey.id, survey]));
   const surveyRows = (db.nurseSurveys || []).map((survey) => {
@@ -3869,7 +3886,7 @@ function buildOperationsMonitorRows(db) {
       followUpDays: visit.followUpDays || 0
     };
   });
-  const eventRows = (db.activityEvents || []).map((event) => ({
+  const eventRows = (db.activityEvents || []).filter((event) => !(event.type === "doctor_survey_viewed" && surveysWithStoredViews.has(event.surveyId))).map((event) => ({
     id: event.id,
     createdAt: event.createdAt,
     type: event.type,
@@ -3880,7 +3897,7 @@ function buildOperationsMonitorRows(db) {
     doctorName: event.actorRole === "doctor" ? event.actorName : "all",
     patientName: event.patientName || "",
     details: event.details || ""
-  }));
+  })).concat(viewEvents);
   return { surveyRows, visitRows, eventRows };
 }
 

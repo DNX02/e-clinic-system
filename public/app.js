@@ -2017,6 +2017,7 @@ function monitorOverview() {
     <section class="monitor-grid">
       ${monitorKpi("Анкеты пациентов", monitorNumber(data.summary.surveys), "Сколько пациентов медсестры или врачи добавили в систему по выбранным фильтрам.", "")}
       ${monitorKpi("Активные медсестры", monitorNumber(data.summary.nursesActive), "Сколько разных медсестер реально внесли хотя бы одного пациента.", "mint")}
+      ${monitorKpi("Осмотры врачей", monitorNumber(data.summary.visits), "Сколько осмотров сохранили врачи, включая первичный осмотр, когда врач сам добавил пациента.", "blue")}
       ${monitorKpi("Просмотры врачей", monitorNumber(data.summary.doctorViews), "Сколько раз врачи открывали карты пациентов для просмотра или работы.", "blue")}
       ${monitorKpi("Осмотры с действиями", monitorNumber(data.summary.visitsWithActions), "Сколько осмотров завершилось назначением, планом, лабораторией или повторным обследованием.", "red")}
     </section>

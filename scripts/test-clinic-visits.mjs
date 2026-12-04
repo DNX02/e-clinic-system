@@ -110,6 +110,13 @@ try {
   assert.ok((await archived.json()).survey.archivedAt);
   assert.equal((await (await fetch(`${base}/api/admin/dashboard?tab=center`, { headers: { Cookie: head11 } })).json()).careControl.registryTotal, 0, "archived patients leave the registry");
   assert.equal((await archive(head11, false)).status, 200, "and can be restored");
+  // The monitoring screen: doctors' views are kept on the patient (not only in the 5 000-event log) and the
+  // number of doctors' exams is shown.
+  assert.equal((await post("/api/doctor/survey-view", { surveyId }, endo)).status, 200);
+  const monitor = await (await fetch(`${base}/api/monitor/dashboard?clinic=${encodeURIComponent("Поликлиника №11")}`)).json();
+  assert.ok(monitor.summary.doctorViews >= 1, "the view is counted");
+  assert.ok(monitor.summary.visits >= 1, "doctors' exams are counted");
+  assert.doesNotMatch(JSON.stringify(monitor), /Направленов/, "no patient names on the public screen");
   console.log("Clinic visits test passed.");
 } finally {
   server.kill();
