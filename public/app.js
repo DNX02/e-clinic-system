@@ -2130,8 +2130,8 @@ function monitorDoctorsPanel() {
     <section class="monitor-split">
       <div class="monitor-card">
         <h2>Работа врачей</h2>
-        ${monitorBarChart(state.monitor.doctors, ["views", "visitsWithActions"], ["#2563eb", "#dc2626"])}
-        ${monitorExplain("Первое число — сколько карт пациентов врач открыл, второе — сколько осмотров завершил назначением, планом, лабораторией или повторным обследованием.")}
+        ${monitorBarChart([...(state.monitor.doctors || [])].sort((a, b) => Number(b.visits || 0) - Number(a.visits || 0)), ["visits", "visitsWithActions"], ["#2563eb", "#dc2626"])}
+        ${monitorExplain("Первое число — сколько осмотров сохранил врач (включая первичный осмотр, когда врач сам добавил пациента), второе — сколько из них с назначением, планом, лабораторией или повторным обследованием.")}
       </div>
       <div class="monitor-card wide">
         <h2>Таблица врачей</h2>
