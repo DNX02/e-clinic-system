@@ -1,4 +1,4 @@
-const CACHE_NAME = "medical-mobile-v127";
+const CACHE_NAME = "medical-mobile-v128";
 const SHELL = [
   "/app-1-admin-panel",
   "/app-2-doctor",
@@ -11,9 +11,9 @@ const SHELL = [
   "/nurse-training.html",
   "/investor.html",
   "/monitor.html",
-  "/styles.css?v=20261204firstexam",
+  "/styles.css?v=20261204retry",
   "/admin-modern.css?v=20261117topnav2",
-  "/app.js?v=20261204firstexam",
+  "/app.js?v=20261204retry",
   "/workflow-ui.js?v=20260924workflow",
   "/admin.webmanifest",
   "/doctor.webmanifest",

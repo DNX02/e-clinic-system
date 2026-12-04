@@ -188,6 +188,25 @@ try {
     }, null, { timeout: 8000 });
     assert.equal((await clinic1Patients()).filter((s) => s.patient.lastName === "Офлайнов").length, 1);
   });
+  await step("the survey opens with no internet at all (page reloaded offline)", async () => {
+    await openSurvey(); // the service worker has the page
+    await phone.setOffline(true);
+    await nurse.reload({ waitUntil: "domcontentloaded" }).catch(() => {});
+    await nurse.waitForSelector("#surveyForm", { timeout: 8000 });
+    assert.doesNotMatch(await nurse.locator("body").innerText(), /временно недоступен/);
+    await phone.setOffline(false);
+  });
+  await step("server unreachable: clear message, the retry button works", async () => {
+    await nurse.context().route("**/api/me", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "Сервер перезагружается, повторите запрос" }) }));
+    const doctorUrl = `${base}/app-2-doctor`;
+    await nurse.goto(doctorUrl);
+    await nurse.waitForSelector("#bootRetryButton");
+    assert.match(await nurse.locator("body").innerText(), /временно недоступен/);
+    await nurse.context().unroute("**/api/me");
+    await nurse.click("#bootRetryButton");
+    await nurse.waitForSelector("#doctorLogin", { timeout: 8000 });
+    await openSurvey();
+  });
   await step("offline copy of the same nurse's patient clears itself on sync", async () => {
     await openSurvey();
     await fillSurvey(nurseFields.high); // Рахимов was sent by this nurse today

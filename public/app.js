@@ -1015,8 +1015,16 @@ if ("serviceWorker" in navigator) {
 }
 
 async function boot() {
-  const { user } = await api("/api/me");
-  state.me = user;
+  try {
+    const { user } = await api("/api/me");
+    state.me = user;
+  } catch (error) {
+    // The nurse survey must open without internet (it is saved on the phone and sent later); it does not
+    // need to know who is logged in. Before 4.12.2026 opening it offline showed only an error.
+    const surveyPage = document.body.dataset.app === "survey" || window.location.pathname === SURVEY_APP_PATH;
+    if (!surveyPage || Number(error?.status)) throw error;
+    state.me = null;
+  }
   await route();
 }
 
@@ -4968,7 +4976,7 @@ async function renderTrainingWorkspace(participantId) {
         <div class="actions">
           ${pre ? `<span class="pill ok">Тест до обучения: ${pre.percent}%</span>` : `<button data-action="start-pretest" data-id="${participantId}">Тест до обучения</button>`}
           ${allPostDone ? "<span class='pill ok'>Тесты после обучения отправлены</span>" : `<button data-action="start-post-training-tests" data-id="${participantId}">Тесты после обучения</button>`}
-          <button type="button" class="secondary" onclick="location.href='${TRAINING_APP_PATH}'">К списку</button>
+          <a href="${TRAINING_APP_PATH}"><button type="button" class="secondary">К списку</button></a>
         </div>
       </section>
       <section class="panel" style="margin-top:16px">
@@ -4989,7 +4997,7 @@ async function renderTrainingPretest(participantId) {
           <h1>Инструмент 2 уже сдан</h1>
           ${languageControl()}
           <div class="notice ok">Результат: ${data.attempt.correct}/${data.attempt.total} (${data.attempt.percent}%).</div>
-          <button onclick="location.href='${TRAINING_APP_PATH}'">Вернуться к списку</button>
+          <a href="${TRAINING_APP_PATH}"><button type="button">Вернуться к списку</button></a>
         </section>
       </main>
     `);
@@ -5022,7 +5030,7 @@ async function renderTrainingPretest(participantId) {
         ${questions}
         <section class="panel actions">
           <button>${escapeHtml(translateTestText("Отправить ответы"))}</button>
-          <button type="button" class="secondary" onclick="location.href='${TRAINING_APP_PATH}'">${escapeHtml(translateTestText("Назад к списку"))}</button>
+          <a href="${TRAINING_APP_PATH}"><button type="button" class="secondary">${escapeHtml(translateTestText("Назад к списку"))}</button></a>
         </section>
       </form>
     </main>
@@ -5043,7 +5051,7 @@ async function renderTrainingPretest(participantId) {
             <h1>Инструмент 2 отправлен</h1>
             ${languageControl()}
             <div class="notice ok">Ваш результат: ${result.attempt.correct}/${result.attempt.total} (${result.attempt.percent}%). Данные отправлены администратору.</div>
-            <button onclick="location.href='${TRAINING_APP_PATH}'">Вернуться к списку</button>
+            <a href="${TRAINING_APP_PATH}"><button type="button">Вернуться к списку</button></a>
           </section>
         </main>
       `);
@@ -5478,7 +5486,7 @@ async function renderNurseTrainingWorkspace(participantId) {
         <div class="actions">
           ${pre ? `<span class="pill ok">${escapeHtml(translateTestText("До обучения"))}: ${pre.percent}%</span>` : `<button data-action="start-nurse-test" data-id="${participantId}" data-test-type="pre">${escapeHtml(translateTestText("Тест до обучения"))}</button>`}
           ${post ? `<span class="pill ${post.passed ? "ok" : "danger"}">${escapeHtml(translateTestText("После обучения"))}: ${post.percent}% ${escapeHtml(translateTestText(post.passed ? "Пройден" : "Не пройден"))}</span>` : `<button data-action="start-nurse-test" data-id="${participantId}" data-test-type="post">${escapeHtml(translateTestText("Тест после обучения"))}</button>`}
-          <button type="button" class="secondary" onclick="location.href='${NURSE_TRAINING_APP_PATH}'">${escapeHtml(translateTestText("К списку"))}</button>
+          <a href="${NURSE_TRAINING_APP_PATH}"><button type="button" class="secondary">${escapeHtml(translateTestText("К списку"))}</button></a>
         </div>
       </section>
     </main>
@@ -6788,9 +6796,21 @@ function updateLifestyleRecommendationPanels() {
   });
 }
 
-boot().catch((error) => {
-  setPage(`<main class="login"><section class="panel"><h1>Сервис временно недоступен</h1><p>${escapeHtml(error.message || "Не удалось загрузить данные")}</p><button type="button" onclick="location.reload()">Повторить</button></section></main>`);
-});
+// When the page cannot load (no network, or the server restarting for a minute after an update): a clear
+// message in both languages, a button that works (the site's security policy blocks inline onclick, so the
+// old "Повторить" did nothing — 4.12.2026) and a new attempt every 10 seconds on its own.
+function showBootError(error, attempt = 1) {
+  const network = !Number(error?.status);
+  const reason = network
+    ? "Нет связи с сервером: пропал интернет или сервер обновляется (около минуты). / Бо сервер алоқа нест: интернет нест ё сервер нав мешавад (тақрибан як дақиқа)."
+    : (error?.message || "Не удалось загрузить данные");
+  setPage(`<main class="login"><section class="panel"><h1>Сервис временно недоступен</h1><p>${escapeHtml(reason)}</p><p class="muted" id="bootRetryNote">Повторная попытка через 10 секунд… / Кӯшиши такрорӣ пас аз 10 сония…</p><button type="button" id="bootRetryButton">Повторить / Такрор кардан</button></section></main>`);
+  const retry = () => { clearTimeout(timer); document.querySelector("#bootRetryNote").textContent = "Подключаемся… / Пайваст шуда истодаем…"; boot().catch((next) => showBootError(next, attempt + 1)); };
+  const timer = setTimeout(retry, 10000);
+  document.querySelector("#bootRetryButton")?.addEventListener("click", retry);
+}
+
+boot().catch((error) => showBootError(error));
 
 
 
