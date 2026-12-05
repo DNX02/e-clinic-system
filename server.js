@@ -1931,7 +1931,7 @@ async function handleApi(req, res, url) {
   // Aggregate numbers only (no patient names, phones, dates of birth) for the owner's reporting assistant.
   // Closed unless REPORT_API_TOKEN (32+ characters) is set in /etc/e-clinic.env; send it as
   // "Authorization: Bearer <token>". Removing the variable and restarting the service closes it again.
-  if (req.method === "GET" && ["/api/reports/aggregate", "/api/reports/ops", "/api/reports/nurse-quality"].includes(url.pathname)) {
+  if (req.method === "GET" && ["/api/reports/aggregate", "/api/reports/ops", "/api/reports/nurse-quality", "/api/reports/nurse-weekly-telegram"].includes(url.pathname)) {
     const rate = consumeRateLimit(`report_api:${clientIp(req)}`, 30, 60 * 1000);
     if (!rate.allowed) return send(res, 429, { error: "Слишком много запросов" }, { "Retry-After": String(rate.retryAfter) });
     const expected = String(process.env.REPORT_API_TOKEN || "");
@@ -1941,6 +1941,16 @@ async function handleApi(req, res, url) {
     if (expected.length < 32 || !given || !crypto.timingSafeEqual(digest(expected), digest(given))) {
       securityEvent("report_token_rejected", req);
       return send(res, 401, { error: "Нужен ключ доступа к отчётам" });
+    }
+    if (url.pathname === "/api/reports/nurse-weekly-telegram") {
+      // Read-only by default (shows the period and the last send); ?send=1 sends the weekly PDF now.
+      const weeklyDb = await readDb();
+      if (url.searchParams.get("send") !== "1") return send(res, 200, { period: weeklyNurseReportPeriod(dushanbeClock().date), status: weeklyDb.settings?.weeklyNurseReport || null, telegramConfigured: Boolean(TELEGRAM_BOT_TOKEN) });
+      try {
+        return send(res, 200, await sendWeeklyNurseReport(weeklyDb));
+      } catch (error) {
+        return send(res, 502, { error: String(error.message || error).slice(0, 300) });
+      }
     }
     if (url.pathname === "/api/reports/nurse-quality") {
       // Signs of made-up data per nurse (counts and shares only, no patient data).
@@ -4329,6 +4339,36 @@ async function sendTelegramReport(db, overrideChatId = "") {
   return { sentAt: new Date().toISOString(), chatIdMasked: chatId.length > 4 ? `***${chatId.slice(-4)}` : "***" };
 }
 
+// Weekly PDF of nurses' surveys to the report chat, every Saturday from 08:00 Dushanbe (owner, 5.12.2026).
+// Period: the 7 days before, Saturday to Friday.
+function weeklyNurseReportPeriod(today) {
+  const day = (offset) => new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86400000).toISOString().slice(0, 10);
+  return { from: day(-7), to: day(-1) };
+}
+
+async function sendWeeklyNurseReport(db, today = dushanbeClock().date) {
+  if (!TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN не настроен на сервере");
+  const chatId = String(db.settings?.dailyReports?.chatId || TELEGRAM_REPORT_CHAT_ID || "").trim();
+  if (!chatId) throw new Error("Telegram Chat ID не указан");
+  const { from, to } = weeklyNurseReportPeriod(today);
+  const surveys = (db.nurseSurveys || []).filter((survey) => !isExcludedClinic(survey.patient?.clinic || survey.clinic));
+  const report = buildNurseReport(surveys, { clinic: "all", from, to, clinicKey });
+  const pdf = await nurseReportPdf(report);
+  const ddmm = (value) => value.split("-").reverse().join(".");
+  const byClinic = new Map();
+  for (const row of report.rows) byClinic.set(row.clinic, (byClinic.get(row.clinic) || 0) + row.surveys);
+  const top = [...byClinic.entries()].filter(([clinic]) => clinic).sort((a, b) => b[1] - a[1]).slice(0, 3)
+    .map(([clinic, count]) => `${clinic.replace("Поликлиника ", "")} — ${count}`).join(", ");
+  const caption = `📋 Анкеты медсестёр за ${ddmm(from)}–${ddmm(to)}\nВсего: ${report.totals.surveys}, к врачу: ${report.totals.needsDoctor}\nБольше всех: ${top || "—"}`;
+  const form = new FormData();
+  form.append("chat_id", chatId);
+  form.append("caption", caption.slice(0, 1000));
+  form.append("document", new Blob([pdf], { type: "application/pdf" }), `medsestry_${from}_${to}.pdf`);
+  const response = await fetch(`${process.env.TELEGRAM_API_BASE || "https://api.telegram.org"}/bot${TELEGRAM_BOT_TOKEN}/sendDocument`, { method: "POST", body: form });
+  if (!response.ok) throw new Error(`Telegram не принял отчёт (${response.status})`);
+  return { sentAt: new Date().toISOString(), from, to, surveys: report.totals.surveys };
+}
+
 async function sendDueTelegramReminders(db) {
   if (!TELEGRAM_BOT_TOKEN) return 0;
   const now = Date.now();
@@ -4528,6 +4568,21 @@ async function runScheduledMaintenance() {
     }
     const reports = db.settings?.dailyReports;
     await sendDueTelegramReminders(db);
+    const weekly = db.settings?.weeklyNurseReport || {};
+    const isSaturday = new Date(`${clock.date}T00:00:00Z`).getUTCDay() === 6;
+    const retryDue = !weekly.lastAttemptAt || Date.now() - Date.parse(weekly.lastAttemptAt) > 30 * 60 * 1000;
+    if (TELEGRAM_BOT_TOKEN && isSaturday && clock.time >= "08:00" && weekly.lastSentDate !== clock.date && retryDue) {
+      db.settings ||= {};
+      db.settings.weeklyNurseReport = { ...weekly, lastAttemptAt: new Date().toISOString() };
+      try {
+        const sent = await sendWeeklyNurseReport(db, clock.date);
+        db.settings.weeklyNurseReport = { ...db.settings.weeklyNurseReport, lastSentDate: clock.date, lastSentAt: sent.sentAt, lastError: "" };
+      } catch (error) {
+        db.settings.weeklyNurseReport.lastError = String(error.message || error).slice(0, 300);
+        recordProblem("weekly_nurse_report_failed", { error });
+      }
+      await writeDb(db);
+    }
     if (reports?.enabled && reports.time === clock.time && reports.lastSentDate !== clock.date) {
       const sent = await sendTelegramReport(db);
       reports.lastSentDate = clock.date;

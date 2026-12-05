@@ -26,6 +26,8 @@ try {
   const db = JSON.parse(await readFile(dbPath, "utf8"));
   db.settings ||= {};
   db.settings.backupStatus = { createdAt: new Date().toISOString(), verified: true }; // today's backup is done
+  // and, on a Saturday, today's weekly nurses' report too (Dushanbe date)
+  db.settings.weeklyNurseReport = { lastSentDate: new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10) };
   db.reminderQueue = [{ id: "r1", channel: "telegram", status: "error", reason: "Telegram не принял напоминание", scheduledAt: "2026-11-01T00:00:00.000Z" }];
   await writeFile(dbPath, JSON.stringify(db));
   const before = (await stat(dbPath)).mtimeMs;

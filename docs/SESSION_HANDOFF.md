@@ -255,6 +255,12 @@
     включая первичные осмотры при добавлении пациента врачом). sw.js → v129, `?v=20261204monitorvisits`.
 49. **Мониторинг — раз в 10 минут** (решение владельца 4.12.2026, было 30): `MONITOR_CACHE_MS` и таймер экрана.
     sw.js → v130, `?v=20261204monitor10`.
+50. **Еженедельный отчёт медсестёр в Telegram (5.12.2026):** по субботам с 08:00 Душанбе сервер сам собирает PDF
+    (`buildNurseReport` + `nurseReportPdf`, все ГЦЗ, суббота–пятница) и шлёт `sendDocument` в чат вечерней сводки
+    (`dailyReports.chatId` или `TELEGRAM_REPORT_CHAT_ID`); при ошибке повтор не чаще раза в 30 мин, статус в
+    `settings.weeklyNurseReport`. `GET /api/reports/nurse-weekly-telegram` (ключ отчётов) — статус, `?send=1` —
+    отправить сейчас. `TELEGRAM_API_BASE` — только для теста. Тест `scripts/test-weekly-nurse-telegram.mjs`.
+    Для чата этой сессии есть `scripts/nurse-weekly-report.py` (PDF с признаками неверных данных).
 6. Ежедневная проверка (Routine «Ежедневная проверка E-Clinic», 17:52 Asia/Dushanbe): прод + все тесты +
    разбор коммитов за сутки, только отчёт, без изменений.
 
